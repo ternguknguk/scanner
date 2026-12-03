@@ -23,10 +23,26 @@
     .item { padding: 11px 0; border-bottom: 1px solid #edf0f4; font-size: 13px; }
     .item:last-child { border: 0; }
     .row { display: flex; justify-content: space-between; gap: 10px; }
+
+    .overlay { display: none; position: fixed; inset: 0; background: #000000aa; z-index: 999; align-items: center; justify-content: center; padding: 20px; }
+    .overlay.show { display: flex; }
+    .popup { background: white; border-radius: 16px; padding: 24px; width: 100%; max-width: 360px; text-align: center; }
+    .popup .label { color: #168653; font-weight: bold; margin-bottom: 10px; }
+    .popup .resi { font-size: 20px; font-weight: bold; word-break: break-all; margin-bottom: 18px; }
+    .popup .label.warn { color: #f75252; }
   </style>
 </head>
 
 <body>
+
+  <div id="popup" class="overlay">
+  <div class="popup">
+    <div class="label" id="popupLabel">✓ Berhasil discan</div>
+    <div class="resi" id="popupResi"></div>
+    <button class="primary" onclick="closePopup()">OK</button>
+  </div>
+</div>
+  
 <div class="app">
 
   <div class="card">
@@ -83,11 +99,32 @@
 
   let reader, controls;
   let saving = false;
+  let popupOpen = false;
   let lastCode = '';
   let lastCodeAt = 0;
 
   function showStatus(msg) { document.getElementById('status').textContent = msg; }
   function getPin() { return document.getElementById('pin').value; }
+  function showPopup(resi, isDuplicate) {
+  popupOpen = true;
+  const label = document.getElementById('popupLabel');
+  if (isDuplicate) {
+    label.textContent = '⚠ Resi sudah pernah discan!';
+    label.classList.add('warn');
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+  } else {
+    label.textContent = '✓ Berhasil discan';
+    label.classList.remove('warn');
+  }
+  document.getElementById('popupResi').textContent = resi;
+  document.getElementById('popup').classList.add('show');
+}
+
+function closePopup() {
+  document.getElementById('popup').classList.remove('show');
+  lastCodeAt = Date.now(); // cegah barcode yang sama langsung kebaca lagi
+  popupOpen = false;
+}
 
   // Kirim data ke Apps Script
   async function api(payload) {
@@ -113,7 +150,7 @@
         { video: { facingMode: 'environment' } },
         document.getElementById('video'),
         (result) => {
-          if (!result || saving) return;
+          if (!result || saving || popupOpen) return;
           const code = result.getText();
           const now = Date.now();
           if (code === lastCode && now - lastCodeAt < 2500) return;
@@ -152,9 +189,11 @@
 
       if (result.duplicate) {
         showStatus('⚠ ' + result.message);
+        showPopup(code, true);
       } else {
         if (navigator.vibrate) navigator.vibrate(100);
         showStatus('✓ Berhasil! ' + result.tracking + ' | ' + result.courier);
+        showPopup(result.tracking);
         refreshDashboard();
       }
     } catch (error) {
