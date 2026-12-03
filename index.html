@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Daily Shipment Scanner</title>
+  <script src="https://unpkg.com/@zxing/browser@0.1.5/umd/zxing-browser.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 18px; font-family: Arial, sans-serif; background: #f3f5f8; color: #202b3c; }
+    .app { max-width: 520px; margin: auto; }
+    .card { background: white; padding: 18px; border-radius: 16px; margin-bottom: 14px; box-shadow: 0 2px 8px #0000000a; }
+    h2 { margin: 0 0 6px; }
+    .muted { color: #738096; font-size: 13px; }
+    label { display: block; font-weight: bold; margin: 14px 0 7px; }
+    select, input { width: 100%; padding: 13px; border: 1px solid #d9e0e9; border-radius: 10px; font-size: 16px; background: white; }
+    button { border: 0; border-radius: 10px; padding: 13px; font-size: 15px; font-weight: bold; cursor: pointer; }
+    .primary { width: 100%; background: #1769e0; color: white; margin-top: 12px; }
+    .stop { width: 100%; background: #e8edf4; color: #25344b; margin-top: 8px; }
+    #video { width: 100%; border-radius: 12px; background: #111; margin-top: 12px; display: block; }
+    .total { font-size: 38px; font-weight: bold; color: #168653; }
+    .status { padding: 12px; border-radius: 10px; background: #eef3f9; margin-top: 12px; font-size: 14px; }
+    .item { padding: 11px 0; border-bottom: 1px solid #edf0f4; font-size: 13px; }
+    .item:last-child { border: 0; }
+    .row { display: flex; justify-content: space-between; gap: 10px; }
+  </style>
+</head>
+
+<body>
+<div class="app">
+
+  <div class="card">
+    <h2>Daily Shipment Scanner</h2>
+    <div class="muted">Sistem pencatatan pengiriman harian</div>
+
+    <label>PIN Akses</label>
+    <input id="pin" type="password" placeholder="Masukkan PIN" onchange="refreshDashboard()">
+
+    <label>Nama Operator</label>
+    <input id="operator" placeholder="Contoh: Operator 1">
+
+    <label>Pilih Ekspedisi</label>
+    <select id="courier">
+      <option>J&amp;T Express</option>
+      <option>Shopee Xpress</option>
+      <option>JNE</option>
+      <option>SiCepat</option>
+      <option>AnterAja</option>
+      <option>ID Express</option>
+      <option>Lainnya</option>
+    </select>
+  </div>
+
+  <div class="card">
+    <b>Barcode Scanner</b>
+    <video id="video" playsinline muted></video>
+    <button class="primary" onclick="startScanner()">MULAI SCAN</button>
+    <button class="stop" onclick="stopScanner()">STOP SCAN</button>
+    <div id="status" class="status">Scanner belum aktif.</div>
+
+    <label>Input resi manual (opsional)</label>
+    <input id="manual" placeholder="Masukkan nomor resi">
+    <button class="primary" onclick="manualSave()">SIMPAN RESI</button>
+  </div>
+
+  <div class="card">
+    <div class="muted">TOTAL PAKET HARI INI</div>
+    <div class="total" id="total">0</div>
+    <div id="courierStats"></div>
+  </div>
+
+  <div class="card">
+    <b>10 Scan Terakhir</b>
+    <div id="recent" class="muted" style="margin-top:12px">Isi PIN untuk memuat data.</div>
+    <button class="stop" onclick="refreshDashboard()">REFRESH DATA</button>
+  </div>
+
+</div>
+
+<script>
+  // ====== TEMPEL URL APPS SCRIPT (/exec) DI SINI ======
+  const API_URL = 'https://script.google.com/macros/s/AKfycbxS6JTnr-oRYAtr_k64OKHw5HT0jDvFNz5fEC2lgjP5NJPcCfyKU5EnzkiNYQGHZLT0TA/exec';
+
+  let reader, controls;
+  let saving = false;
+  let lastCode = '';
+  let lastCodeAt = 0;
+
+  function showStatus(msg) { document.getElementById('status').textContent = msg; }
+  function getPin() { return document.getElementById('pin').value; }
+
+  // Kirim data ke Apps Script
+  async function api(payload) {
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload)
+    });
+    const json = await res.json();
+    if (!json.ok) throw new Error(json.error);
+    return json.data;
+  }
+
+  async function startScanner() {
+    if (controls) return;
+    try {
+      if (!window.ZXingBrowser) throw new Error('Library scanner gagal dimuat.');
+
+      reader = new ZXingBrowser.BrowserMultiFormatReader();
+      showStatus('Meminta izin kamera...');
+
+      controls = await reader.decodeFromConstraints(
+        { video: { facingMode: 'environment' } },
+        document.getElementById('video'),
+        (result) => {
+          if (!result || saving) return;
+          const code = result.getText();
+          const now = Date.now();
+          if (code === lastCode && now - lastCodeAt < 2500) return;
+          lastCode = code;
+          lastCodeAt = now;
+          sendScan(code);
+        }
+      );
+      showStatus('Scanner aktif. Arahkan kamera ke barcode.');
+    } catch (error) {
+      controls = null;
+      showStatus('Gagal membuka kamera: ' + error.message);
+    }
+  }
+
+  function stopScanner() {
+    if (controls) { controls.stop(); controls = null; }
+    showStatus('Scanner dihentikan.');
+  }
+
+  async function sendScan(code) {
+    if (saving) return;
+    if (!getPin()) { showStatus('Isi PIN akses dulu.'); return; }
+
+    saving = true;
+    showStatus('Menyimpan resi ' + code + '...');
+
+    try {
+      const result = await api({
+        action: 'save',
+        pin: getPin(),
+        tracking: code,
+        courier: document.getElementById('courier').value,
+        operator: document.getElementById('operator').value
+      });
+
+      if (result.duplicate) {
+        showStatus('⚠ ' + result.message);
+      } else {
+        if (navigator.vibrate) navigator.vibrate(100);
+        showStatus('✓ Berhasil! ' + result.tracking + ' | ' + result.courier);
+        refreshDashboard();
+      }
+    } catch (error) {
+      showStatus('Gagal menyimpan: ' + error.message);
+    } finally {
+      saving = false;
+    }
+  }
+
+  function manualSave() {
+    const input = document.getElementById('manual');
+    const code = input.value.trim();
+    if (!code) return;
+    input.value = '';
+    sendScan(code);
+  }
+
+  async function refreshDashboard() {
+    if (!getPin()) return;
+
+    try {
+      const data = await api({ action: 'dashboard', pin: getPin() });
+
+      document.getElementById('total').textContent = data.total;
+
+      const stats = document.getElementById('courierStats');
+      stats.innerHTML = '';
+      Object.entries(data.couriers).forEach(([name, count]) => {
+        const line = document.createElement('div');
+        line.className = 'row item';
+        const c = document.createElement('span');
+        c.textContent = name;
+        const t = document.createElement('b');
+        t.textContent = count;
+        line.append(c, t);
+        stats.appendChild(line);
+      });
+
+      const recent = document.getElementById('recent');
+      recent.innerHTML = '';
+      if (!data.recent.length) recent.textContent = 'Belum ada scan hari ini.';
+
+      data.recent.forEach(item => {
+        const line = document.createElement('div');
+        line.className = 'item';
+        const title = document.createElement('b');
+        title.textContent = item.tracking;
+        const detail = document.createElement('div');
+        detail.className = 'muted';
+        detail.textContent = item.time + ' | ' + item.courier + ' | ' + item.operator;
+        line.append(title, detail);
+        recent.appendChild(line);
+      });
+    } catch (error) {
+      showStatus('Gagal memuat dashboard: ' + error.message);
+    }
+  }
+</script>
+
+</body>
+</html>
