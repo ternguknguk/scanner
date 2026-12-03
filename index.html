@@ -105,17 +105,59 @@
 
   function showStatus(msg) { document.getElementById('status').textContent = msg; }
   function getPin() { return document.getElementById('pin').value; }
+  let audioCtx = null;
+
+// Browser baru boleh bunyi setelah ada tap dari user, jadi "dibuka" dulu
+function unlockAudio() {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch (e) {}
+}
+
+function beep(freq, start, duration, wave) {
+  const t = audioCtx.currentTime + start;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = wave;
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0.0001, t);
+  gain.gain.exponentialRampToValueAtTime(0.4, t + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start(t);
+  osc.stop(t + duration + 0.05);
+}
+
+function playSound(isDuplicate) {
+  try {
+    unlockAudio();
+    if (!audioCtx) return;
+    if (isDuplicate) {
+      // dua bunyi rendah "bzzt bzzt" = peringatan
+      beep(300, 0, 0.2, 'square');
+      beep(300, 0.28, 0.2, 'square');
+    } else {
+      // dua nada naik "ti-ting" = berhasil
+      beep(880, 0, 0.12, 'sine');
+      beep(1320, 0.13, 0.2, 'sine');
+    }
+  } catch (e) {}
+}
   function showPopup(resi, isDuplicate) {
   popupOpen = true;
+    playSound(isDuplicate);
   const label = document.getElementById('popupLabel');
   if (isDuplicate) {
     label.textContent = '⚠ Resi sudah pernah discan!';
     label.classList.add('warn');
     if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
   } else {
-    label.textContent = '✓ Berhasil discan';
-    label.classList.remove('warn');
-  }
+  label.textContent = '✓ Berhasil discan';
+  label.classList.remove('warn');
+  if (navigator.vibrate) navigator.vibrate(100);
+}
   document.getElementById('popupResi').textContent = resi;
   document.getElementById('popup').classList.add('show');
 }
@@ -140,6 +182,7 @@ function closePopup() {
 
   async function startScanner() {
     if (controls) return;
+    unlockAudio();
     try {
       if (!window.ZXingBrowser) throw new Error('Library scanner gagal dimuat.');
 
@@ -191,7 +234,6 @@ function closePopup() {
         showStatus('⚠ ' + result.message);
         showPopup(code, true);
       } else {
-        if (navigator.vibrate) navigator.vibrate(100);
         showStatus('✓ Berhasil! ' + result.tracking + ' | ' + result.courier);
         showPopup(result.tracking);
         refreshDashboard();
@@ -204,6 +246,7 @@ function closePopup() {
   }
 
   function manualSave() {
+    unlockAudio();
     const input = document.getElementById('manual');
     const code = input.value.trim();
     if (!code) return;
